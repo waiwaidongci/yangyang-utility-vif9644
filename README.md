@@ -41,6 +41,39 @@ curl --fail http://127.0.0.1:18254/api/auth/login \
 
 后续请求需提供 `Authorization: Bearer <access_token>`。读接口使用 `limit`、`offset` 分页。数据名称在同一工程内唯一，重复上传相同内容返回同一批次 ID。
 
+## 各站汇总与差损联算
+
+结算前各站不再上交集观测，只按批次交充分统计量：样本数 `count`、各列和 `sums`、交叉积 `cross`（6×6，列序同 `direct_tph`…`makeup_pct`）。差损组把各站**同批最高版本**相加后照原方差膨胀规则联算，结果与逐行计算一致。
+
+| 动作 | 接口 | 规则 |
+|---|---|---|
+| 建批次 | `POST /api/aggregate-batches` | 指定 `name`、可选 `vif_limit`（2–15，缺省 5） |
+| 站交汇总 | `POST /api/aggregate-batches/{id}/submissions` | `station`、`version`，可带 `Idempotency-Key` |
+| 查台账 | `GET /api/aggregate-batches/{id}/submissions` | 分页返回各站各版本与 `effective` |
+| 签发诊断 | `POST /api/aggregate-batches/{id}/diagnostics` | 合并有效版本、冻结结果 |
+| 回读诊断 | `GET /api/aggregate-batches/{id}/diagnostics/{version}` | 原样回读，含 `stations`/`pooled`/`result` |
+| 审核诊断 | `PUT /api/diagnostics/{id}/review` | 审核员写 `approve`/`reject`；批准需过 `max_final_vif` 门槛 |
+| 建差损模型 | `POST /api/loss-models` | 绑定一个批次 |
+| 核定列组合 | `POST /api/loss-models/{id}/combinations` | 审核员在已批准诊断下核定在用列 |
+| 取数 | `POST /api/loss-models/{id}/fetch` | 返回在用列及各自 `retained_vif`，回执冻结版本 |
+
+- **最高版本生效**：同一站同批只认版本号最高的一条为 `effective`；迟到的低版本入库留痕但不并入合并，也不重复计数。
+- **重试不重复入算**：同一 `Idempotency-Key` 回读原记录；同版本无键重交返回 `409 version_exists`。
+- **已发诊断原样回读**：诊断一经签发即冻结合并统计量、各站版本与算法结果，之后更正不影响历史回读。
+- **列全保留则照常取**：更正后当前有效汇总仍保留模型在用列时，取数照常进行；**少任一列即停取**，组合转为 `suspended`。
+- **重算获批再接**：停取后须由后续诊断重算、经审核 `approve` 且保留该组合全部列，下一次取数才重新接上。
+- **并发判定**：取数与更正在批次行锁上串行，回执按取数确认前生效的批次版本与各站版本冻结。
+
+```bash
+# 站交汇总（示例数据切两站）
+curl --fail -X POST http://127.0.0.1:18254/api/aggregate-batches/$BATCH/submissions \
+  -H "Authorization: Bearer $TOKEN" -H 'Idempotency-Key: station-a-1' \
+  -H 'Content-Type: application/json' \
+  -d '{"station":"station-a","version":1,"count":90,"sums":[...],"cross":[[...],...]}'
+```
+
+角色：分析员建批次、交汇总、签发诊断、建模型与取数；审核员审核诊断、核定列组合；任何已登录用户可回读。
+
 ## 下游接口
 
 批准后可从 `GET /api/runs/{id}/release/feature-vector` 获取可选列特征投影。下游可按 `mode=all|routine|review` 筛选，并以 `limit` 和 `offset` 分页。每次分页都返回发布批次 SHA-256。
@@ -62,11 +95,12 @@ curl --fail http://127.0.0.1:18254/api/auth/login \
 
 ## 源码
 
-- `backend/src/domain/` 定义观测、算法、复核门槛和样本。
-- `backend/src/routes/`、`schemas/`、`services/`、`models/` 分别处理 HTTP、数据结构、业务和查询。
+- `backend/src/domain/` 定义观测、算法、复核门槛和样本；`aggregate.py` 负责充分统计量的校验、合并与联算。
+- `backend/src/routes/`、`schemas/`、`services/`、`models/` 分别处理 HTTP、数据结构、业务和查询；汇总批次、诊断与差损取数位于 `aggregates` 同名模块。
 - `backend/src/worker.py` 执行后台任务。PostgreSQL 保存队列和领取租约，Redis 加速唤醒并执行请求配额。
-- `backend/migrations/` 保存数据库约束。角色、作业状态及审核枚举同时见 `backend/src/enums.py`。
+- `backend/migrations/` 保存数据库约束。角色、作业状态、审核及列组合状态枚举同时见 `backend/src/enums.py`。`003_aggregates.sql` 定义汇总批次、站交汇总、诊断、差损模型、列组合与取数回执。
+- `backend/tests/` 提供真实 PostgreSQL 上的端到端用例，说明见 `backend/tests/TESTING.md`。
 
-本地开发可在宿主机运行 Python 3.11。安装 `backend/requirements.txt` 并设置 `DATABASE_URL`、`REDIS_URL`、`JWT_SECRET` 后，在 `backend/` 执行 `uvicorn src.app:app` 及 `python -m src.worker`。也可以直接通过 Compose 验证完整工作流。
+本地开发可在宿主机运行 Python 3.11。安装 `backend/requirements.txt` 并设置 `DATABASE_URL`、`REDIS_URL`、`JWT_SECRET` 后，在 `backend/` 执行 `uvicorn src.app:app` 及 `python -m src.worker`。也可以直接通过 Compose 验证完整工作流。测试依赖另见 `backend/requirements-dev.txt`。
 
 License: MIT

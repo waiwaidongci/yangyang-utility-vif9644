@@ -15,6 +15,26 @@ MIN_ROWS = 35
 
 PRIMARY_OUTPUT = 'initial_vif'
 
+CHANNELS = ("direct_tph", "corrected_tph", "header_bar", "feed_c", "return_c", "makeup_pct")
+
+# Station batches submit only sufficient statistics: sample count, column sums
+# and the symmetric cross-product matrix. The loss group pools them and applies
+# the original VIF rule.
+STAT_COUNT = 'count'
+STAT_SUMS = 'sums'
+STAT_CROSS = 'cross'
+MAX_STAT_VALUE = 1e12
+AGGREGATE_RULE = {
+    'inputs': [STAT_COUNT, STAT_SUMS, STAT_CROSS],
+    'pooling': 'sum_count_sum_sums_sum_cross_products',
+    'columns': list(CHANNELS),
+    'vif_rule': 'original_variance_inflation_on_pooled_sufficient_statistics',
+    'corrections': 'highest_version_per_station',
+    'diagnostics': 'frozen_and_read_back_by_version',
+    'serving': 'keep_columns_then_suspend_until_approved_recompute',
+    'concurrency': 'batch_row_lock_at_fetch_confirmation',
+}
+
 
 class Observation(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, allow_inf_nan=False, strict=True)

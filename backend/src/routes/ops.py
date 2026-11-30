@@ -30,6 +30,7 @@ def workflow():
         "observation": contract.Observation.model_json_schema(),
         "parameters": contract.Parameters.model_json_schema(),
         "handoff_rule": decision.RULE,
+        "aggregate_rule": contract.AGGREGATE_RULE,
     }
 
 

@@ -17,3 +17,9 @@ class RunState(StrEnum):
 class Verdict(StrEnum):
     APPROVE = "approve"
     REJECT = "reject"
+
+
+class CombinationState(StrEnum):
+    SERVING = "serving"
+    SUSPENDED = "suspended"
+    RETIRED = "retired"
